@@ -1,0 +1,58 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>CipherTrap SOC</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdn.tailwindcss.com"></script><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script></head>
+<body class="bg-slate-950 text-slate-200 min-h-screen" style="font-family:ui-monospace,Consolas,monospace">
+<div id="login" class="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center"><div class="bg-slate-900 border border-emerald-700 p-8 w-80">
+<h1 class="text-emerald-400 text-xl font-bold mb-1">CipherTrap SOC</h1><p class="text-xs text-slate-400 mb-4">Defender authentication required</p>
+<div id="lerr" class="text-red-400 text-xs mb-2 hidden">Access denied.</div>
+<input id="lu" placeholder="username" class="w-full bg-slate-800 border border-slate-600 px-2 py-1 mb-2 text-sm"><input id="lp" type="password" placeholder="password" class="w-full bg-slate-800 border border-slate-600 px-2 py-1 mb-3 text-sm">
+<button id="lg" class="w-full bg-emerald-700 hover:bg-emerald-600 py-1.5 text-sm font-bold">Authenticate</button></div></div>
+<header class="flex justify-between items-center px-5 py-3 border-b border-slate-800 bg-slate-900"><div class="font-bold text-emerald-400">&#9670; CipherTrap SOC Command Center</div><div class="text-xs flex items-center gap-4"><span id="ws" class="text-red-400">&#9679; offline</span><button id="lo" class="text-slate-400 hover:text-white">Logout</button></div></header>
+<main class="p-4 grid gap-4">
+<div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="cards"></div>
+<div class="grid lg:grid-cols-3 gap-4">
+<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400 mb-2">ATTACK TYPES</div><canvas id="c1" height="200"></canvas></div>
+<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400 mb-2">BOT vs HUMAN (sessions)</div><canvas id="c2" height="200"></canvas></div>
+<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400 mb-2">TOP TARGETED ENDPOINTS</div><canvas id="c3" height="200"></canvas></div></div>
+<div class="grid lg:grid-cols-2 gap-4">
+<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400 mb-2">LIVE INTRUSION FEED</div><div id="feed" class="space-y-1 overflow-y-auto text-xs" style="max-height:380px"></div></div>
+<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400 mb-2">CAPTURED SESSIONS (click for dossier)</div><div class="overflow-auto" style="max-height:380px"><table class="w-full text-xs"><thead class="text-slate-400 text-left"><tr><th>IP</th><th>Location</th><th>Class</th><th>Score</th><th>Evts</th></tr></thead><tbody id="sess"></tbody></table></div></div></div></main>
+<div id="modal" class="fixed inset-0 bg-black/70 z-40 hidden overflow-y-auto p-4"><div class="max-w-4xl mx-auto bg-slate-900 border border-emerald-700 p-5"><div class="flex justify-between mb-3"><h2 class="font-bold text-emerald-400">Forensic Dossier</h2><button onclick="modal.classList.add('hidden')" class="text-slate-400 hover:text-white">&#10005; close</button></div><div id="dos" class="text-xs"></div></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sevC=s=>s>=75?'text-red-400':s>=50?'text-orange-400':s>=25?'text-yellow-300':'text-green-400';
+const sevL=s=>s>=75?'CRITICAL':s>=50?'HIGH':s>=25?'MEDIUM':'LOW';
+const isBot=c=>String(c).startsWith('Automated');
+const catC={'Brute Force':'bg-yellow-700','SQL Injection':'bg-red-700','Recon':'bg-blue-700','Command Execution':'bg-purple-700','API Scraping':'bg-cyan-700','Data Exfiltration':'bg-pink-700'};
+const tm=t=>new Date(t*1000).toLocaleString();
+async function api(u,o){const r=await fetch(u,o);if(r.status==401){$('#login').classList.remove('hidden');throw 0}return r.json()}
+$('#lg').onclick=async()=>{const r=await fetch('/soc-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('#lu').value,password:$('#lp').value})});if(r.ok){$('#login').classList.add('hidden');$('#lerr').classList.add('hidden');init()}else $('#lerr').classList.remove('hidden')};
+$('#lp').addEventListener('keydown',e=>{if(e.key=='Enter')$('#lg').click()});
+$('#lo').onclick=async()=>{await fetch('/soc/logout',{method:'POST'});location.reload()};
+let ch={},timer,started=false,socket;
+function mk(id,type,opt){ch[id]=new Chart($('#'+id),{type,data:{labels:[],datasets:[{data:[],backgroundColor:['#eab308','#ef4444','#3b82f6','#a855f7','#06b6d4','#ec4899','#22c55e']}]},options:Object.assign({plugins:{legend:{labels:{color:'#cbd5e1'},display:type!='bar'}},responsive:true},opt||{})})}
+function upd(id,l,d){ch[id].data.labels=l;ch[id].data.datasets[0].data=d;ch[id].update()}
+function feedItem(e,top){const d=document.createElement('div');d.className='border-l-2 border-emerald-600 pl-2 py-0.5 cursor-pointer hover:bg-slate-800';
+d.innerHTML=`<span class="text-slate-500">${new Date(e.ts*1000).toLocaleTimeString()}</span> <span class="px-1 text-white ${catC[e.category]||'bg-slate-700'}">${esc(e.category)}</span> <b>${esc(e.ip)}</b> <span class="text-slate-400">${esc(e.city)}, ${esc(e.country)}</span> <span class="${sevC(e.score)}">[${e.score}]</span><div class="text-slate-400 break-all">${esc(e.endpoint)} &mdash; ${esc(e.detail)}</div>`;
+d.onclick=()=>dossier(e.sid);const f=$('#feed');top?f.prepend(d):f.append(d);while(f.children.length>120)f.lastChild.remove()}
+async function refresh(){const s=await api('/soc/api/stats');
+$('#cards').innerHTML=[['Sessions',s.sessions,'text-emerald-400'],['Events',s.events,'text-blue-400'],['Critical',s.critical,'text-red-400'],['Events (1h)',s.last_hour,'text-yellow-300']].map(c=>`<div class="bg-slate-900 border border-slate-800 p-3"><div class="text-xs text-slate-400">${c[0]}</div><div class="text-2xl font-bold ${c[2]}">${c[1]}</div></div>`).join('');
+const k=Object.keys(s.categories);upd('c1',k,k.map(x=>s.categories[x]));const c=Object.keys(s.classes);upd('c2',c,c.map(x=>s.classes[x]));upd('c3',s.top.map(x=>x.endpoint),s.top.map(x=>x.n));
+const ss=await api('/soc/api/sessions');$('#sess').innerHTML=ss.map(x=>`<tr class="border-t border-slate-800 cursor-pointer hover:bg-slate-800" onclick="dossier('${esc(x.id)}')"><td class="py-1">${esc(x.ip)}</td><td>${esc(x.city)}, ${esc(x.country)}</td><td>${isBot(x.classification)?'&#129302; Bot':'&#128100; Human'}</td><td class="${sevC(x.score)}">${x.score}</td><td>${x.events}</td></tr>`).join('')}
+async function dossier(id){const d=await api('/soc/api/sessions/'+encodeURIComponent(id));const r=d.firewall_rules,e=encodeURIComponent(id);
+const box=(t,c)=>`<div class="mb-2"><div class="text-slate-400">${t}</div><div class="flex gap-2"><code class="flex-1 bg-black p-2 break-all text-emerald-300">${esc(c)}</code><button class="bg-emerald-800 px-2" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent);this.textContent='copied'">copy</button></div></div>`;
+$('#dos').innerHTML=`<div class="grid md:grid-cols-2 gap-3 mb-3"><div class="bg-slate-800 p-3"><div class="${sevC(d.score)} text-lg font-bold">Threat ${d.score}/100 &middot; ${sevL(d.score)}</div><div class="${isBot(d.classification)?'text-orange-300':'text-red-300'} font-bold">${esc(d.classification)} (bot probability ${d.bot_prob}%)</div><ul class="list-disc ml-4 mt-1 text-slate-400">${d.reasons.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul></div>
+<div class="bg-slate-800 p-3 space-y-0.5"><div><b>IP:</b> ${esc(d.ip)}</div><div><b>Location:</b> ${esc(d.city)}, ${esc(d.country)} (${d.lat}, ${d.lon})</div><div><b>ISP:</b> ${esc(d.isp)}</div><div><b>Device:</b> ${esc(d.os)} / ${esc(d.browser)}</div><div><b>Screen:</b> ${esc(d.fp.screen||'n/a')} <b>TZ:</b> ${esc(d.fp.tz||'n/a')} <b>Lang:</b> ${esc(d.fp.lang||'n/a')}</div><div><b>Platform:</b> ${esc(d.fp.platform||'n/a')} cores ${esc(d.fp.cores||'?')} canvas ${esc(d.fp.canvas||'n/a')}</div><div><b>Keystrokes:</b> ${d.keystrokes.samples} samples, avg ${d.keystrokes.mean_ms??'n/a'} ms</div><div class="break-all"><b>UA:</b> ${esc(d.ua)}</div></div></div>
+<div class="mb-3"><div class="font-bold text-emerald-400 mb-1">Auto-Generated Firewall Block Rules</div>${box('iptables',r.iptables)}${box('ufw',r.ufw)}${box('nftables',r.nftables)}</div>
+<div class="flex gap-2 mb-3"><a class="bg-blue-700 px-3 py-1" href="/soc/api/sessions/${e}/export?fmt=json">Export JSON</a><a class="bg-blue-700 px-3 py-1" href="/soc/api/sessions/${e}/export?fmt=csv">Export CSV</a></div>
+<div class="font-bold text-emerald-400 mb-1">Action Timeline (${d.events.length})</div><div class="space-y-1">${d.events.map(v=>`<div class="border-l-2 border-slate-600 pl-2"><span class="text-slate-500">${tm(v.ts)}</span> <span class="px-1 text-white ${catC[v.category]||'bg-slate-700'}">${esc(v.category)}</span> ${esc(v.endpoint)}<div class="text-slate-400 break-all">${esc(v.detail)}</div></div>`).join('')}</div>
+<details class="mt-3"><summary class="cursor-pointer text-slate-400">Captured HTTP headers</summary><pre class="bg-black p-2 overflow-x-auto">${esc(JSON.stringify(d.headers,null,2))}</pre></details>`;
+$('#modal').classList.remove('hidden')}
+function connect(){const p=location.protocol=='https:'?'wss':'ws';socket=new WebSocket(p+'://'+location.host+'/ws/soc');
+socket.onopen=()=>{$('#ws').textContent='\u25CF live';$('#ws').className='text-emerald-400'};
+socket.onclose=()=>{$('#ws').textContent='\u25CF offline';$('#ws').className='text-red-400';setTimeout(connect,3000)};
+socket.onmessage=m=>{feedItem(JSON.parse(m.data),true);clearTimeout(timer);timer=setTimeout(refresh,400)};socket.onerror=()=>socket.close()}
+async function init(){if(started)return;started=true;mk('c1','doughnut');mk('c2','doughnut');mk('c3','bar',{indexAxis:'y',scales:{x:{ticks:{color:'#94a3b8'}},y:{ticks:{color:'#94a3b8'}}}});
+const f=await api('/soc/api/feed');f.reverse().forEach(e=>feedItem(e,true));await refresh();connect();setInterval(refresh,15000)}
+api('/soc/api/me').then(()=>{$('#login').classList.add('hidden');init()}).catch(()=>{});
+</script></body></html>

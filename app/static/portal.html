@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NexusCore Enterprise Portal - Sign In</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Pinned to Tailwind v3.4 to ensure stable class support (e.g. border-blue-950) -->
+  <script src="https://cdn.tailwindcss.com/3.4.1"></script>
+</head>
+<body
+  class="min-h-screen"
+  style="background: linear-gradient(to bottom, #d9e2ec, #b8c6d6); font-family: Tahoma, Verdana, sans-serif;"
+>
+
+  <!-- Header -->
+  <div class="bg-blue-900 text-white px-6 py-3 flex justify-between items-center border-b-4 border-blue-400">
+    <div class="text-xl font-bold tracking-wide">
+      NexusCore<span class="text-blue-300">&reg;</span> Enterprise Portal
+    </div>
+    <div class="text-xs text-blue-200">v4.2.1 build 2019.03 | Internal Use Only</div>
+  </div>
+
+  <!-- Login card -->
+  <div class="max-w-md mx-auto mt-14 bg-white border border-gray-400 shadow-lg">
+
+    <!-- Tabs -->
+    <div class="bg-gray-200 border-b border-gray-400 flex text-sm" role="tablist">
+      <button
+        id="t1"
+        role="tab"
+        aria-selected="true"
+        aria-controls="login-form"
+        class="flex-1 py-2 bg-white font-bold border-r border-gray-400"
+      >Employee Login</button>
+      <button
+        id="t2"
+        role="tab"
+        aria-selected="false"
+        aria-controls="login-form"
+        class="flex-1 py-2 text-gray-600"
+      >Administrator</button>
+    </div>
+
+    <!-- Form body -->
+    <div class="p-6">
+      <p class="text-xs text-gray-600 mb-4">
+        Authorized personnel only. Activity on this system may be monitored.
+      </p>
+
+      <!-- Error banner -->
+      <div
+        id="err"
+        role="alert"
+        aria-live="polite"
+        class="hidden bg-red-100 border border-red-400 text-red-700 text-sm px-3 py-2 mb-3"
+      ></div>
+
+      <!-- Wrap inputs in a real form so password managers and native submit work -->
+      <form id="login-form" novalidate onsubmit="return false;">
+
+        <label for="u" id="lu" class="block text-sm font-bold mb-1">Employee ID / Username</label>
+        <input
+          id="u"
+          name="username"
+          type="text"
+          autocomplete="username"
+          class="w-full border border-gray-400 px-2 py-1 mb-3 text-sm"
+        >
+
+        <label for="p" class="block text-sm font-bold mb-1">Password</label>
+        <input
+          id="p"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          class="w-full border border-gray-400 px-2 py-1 mb-3 text-sm"
+        >
+
+        <label class="text-xs text-gray-600 block mb-4">
+          <input type="checkbox" name="remember"> Keep me signed in on this computer
+        </label>
+
+        <button
+          id="go"
+          type="submit"
+          class="bg-blue-800 hover:bg-blue-900 text-white px-6 py-1.5 text-sm font-bold border border-blue-950"
+        >Sign In</button>
+
+        <a href="/forgot-password" class="ml-4 text-xs text-blue-700 underline">Forgot password?</a>
+
+      </form>
+    </div>
+
+    <!-- Footer -->
+    <div class="bg-gray-100 border-t border-gray-300 text-center text-xs text-gray-500 py-2">
+      &copy; 2014-2019 NexusCore Systems Inc.
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      // --- Element references with null-guards (fixes H-2) ---
+      var t1  = document.getElementById('t1');
+      var t2  = document.getElementById('t2');
+      var lu  = document.getElementById('lu');
+      var u   = document.getElementById('u');
+      var p   = document.getElementById('p');
+      var go  = document.getElementById('go');
+      var err = document.getElementById('err');
+      var form = document.getElementById('login-form');
+
+      if (!t1 || !t2 || !lu || !u || !p || !go || !err || !form) {
+        console.error('NexusCore: required DOM elements missing — login unavailable.');
+        return;
+      }
+
+      // --- Tab state (fixes C-1: track which mode is active) ---
+      var isAdmin = location.pathname === '/admin-login';
+
+      function tab(adm) {
+        isAdmin = !!adm;
+        t1.className = adm
+          ? 'flex-1 py-2 text-gray-600 border-r border-gray-400'
+          : 'flex-1 py-2 bg-white font-bold border-r border-gray-400';
+        t2.className = adm
+          ? 'flex-1 py-2 bg-white font-bold'
+          : 'flex-1 py-2 text-gray-600';
+        t1.setAttribute('aria-selected', adm ? 'false' : 'true');
+        t2.setAttribute('aria-selected', adm ? 'true'  : 'false');
+        lu.textContent = adm ? 'Administrator Account' : 'Employee ID / Username';
+      }
+
+      t1.onclick = function () { tab(false); };
+      t2.onclick = function () { tab(true);  };
+      tab(isAdmin);
+
+      // --- Login handler (fixes C-1, C-2, C-3, H-4, M-5) ---
+      async function login() {
+        // Clear previous errors
+        err.classList.add('hidden');
+        err.textContent = '';
+
+        // Disable button for the duration of the request
+        go.disabled = true;
+        go.textContent = 'Authenticating...';
+
+        try {
+          // C-1: route to the correct endpoint based on the active tab
+          var endpoint = isAdmin ? '/admin-login' : '/employee-login';
+
+          var r = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u.value, password: p.value })
+          });
+
+          var j = await r.json();
+
+          if (j.ok) {
+            // C-3: validate redirect is same-origin before navigating
+            var dest = String(j.redirect || '');
+            if (dest.startsWith('/') && !dest.startsWith('//')) {
+              location.href = dest;
+              return; // stop — page is navigating away
+            } else {
+              err.textContent = 'Login succeeded but the redirect destination is invalid.';
+              err.classList.remove('hidden');
+            }
+          } else {
+            // H-4: guard against j.error being undefined
+            err.textContent = (j.error && String(j.error)) || 'Authentication failed. Please try again.';
+            err.classList.remove('hidden');
+            p.value = '';
+          }
+        } catch (e) {
+          err.textContent = 'Service temporarily unavailable. Please try again later.';
+          err.classList.remove('hidden');
+        } finally {
+          // C-2 / M-5: always restore button state, even if an exception occurs
+          go.disabled = false;
+          go.textContent = 'Sign In';
+        }
+      }
+
+      // Wire up submit via button click and Enter key (fixes M-4: form submit also triggers)
+      go.onclick = login;
+      form.addEventListener('submit', function (e) { e.preventDefault(); login(); });
+      [u, p].forEach(function (el) {
+        el.addEventListener('keydown', function (k) {
+          if (k.key === 'Enter') login();
+        });
+      });
+    }());
+  </script>
+
+</body>
+</html>
